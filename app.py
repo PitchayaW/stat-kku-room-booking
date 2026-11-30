@@ -28,8 +28,8 @@ def invoke(action, **data):
         return api(action, **data)
     except ValueError as e:
         st.error(str(e) if type(e) is ValueError else 'Backend returned an invalid response. Contact the administrator.')
-    except Exception:
-        st.error('Cannot reach the booking service. Refresh or retry; contact the administrator if this persists.')
+    except Exception as e:
+        st.error(f'Cannot reach the booking service: {type(e).__name__}: {e}')
     return None
 
 
