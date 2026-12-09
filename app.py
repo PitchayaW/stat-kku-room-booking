@@ -106,21 +106,25 @@ elif page == pages[1]:
     if 'request_id' not in st.session_state:
         st.session_state.request_id = str(uuid.uuid4())
     with st.form('booking'):
-        name = st.text_input('Name / ชื่อผู้จอง', value=st.user.get('name',''), max_chars=150)
+        name = st.text_input('Name / ชื่อผู้จอง *', value=st.user.get('name',''), max_chars=150)
         st.caption(f'Email: {st.user.email}')
         a,b = st.columns(2)
-        day = a.date_input('Date / วันที่', datetime.now(TZ).date(), min_value=datetime.now(TZ).date())
+        day = a.date_input('Date / วันที่ *', datetime.now(TZ).date(), min_value=datetime.now(TZ).date())
         people = b.number_input('Participants / จำนวนคน', min_value=1, max_value=room_map[room], value=1, step=1)
         a,b = st.columns(2)
-        start = a.time_input('Start / เริ่ม', time(9), step=900)
-        end = b.time_input('End / สิ้นสุด', time(10), step=900)
-        purpose = st.text_input('Purpose / วัตถุประสงค์', max_chars=250)
+        start = a.time_input('Start / เริ่ม *', time(9), step=900)
+        end = b.time_input('End / สิ้นสุด *', time(10), step=900)
+        purpose = st.text_input('Purpose / วัตถุประสงค์ *', max_chars=250)
         description = st.text_area('Description / รายละเอียด', max_chars=2000)
-        advisor = st.selectbox('Instructor / Advisor / อาจารย์ที่ปรึกษา', advisors)
+        advisor = st.selectbox('Instructor / Advisor / อาจารย์ที่ปรึกษา *', advisors)
         submit = st.form_submit_button('Submit request / ส่งคำขอ', type='primary')
     if submit:
-        if not name.strip() or not purpose.strip() or end<=start or datetime.combine(day,start,TZ)<=datetime.now(TZ):
-            st.error('Enter a name, purpose and a valid future time interval within one day.')
+        missing = [label for label, v in [('ชื่อผู้จอง / Name', name),
+                                          ('วัตถุประสงค์ / Purpose', purpose)] if not v.strip()]
+        if missing:
+            st.error('กรุณากรอกข้อมูล / Please fill in: ' + ', '.join(missing))
+        elif end <= start or datetime.combine(day, start, TZ) <= datetime.now(TZ):
+            st.error('เวลาไม่ถูกต้อง: ต้องเป็นเวลาในอนาคต และเวลาสิ้นสุดต้องหลังเวลาเริ่ม / Invalid time: must be in the future and end after start.')
         else:
             result = invoke('create', id=st.session_state.request_id, room=room, date=day.isoformat(),
                             start=start.strftime('%H:%M'), end=end.strftime('%H:%M'), participants=int(people),
