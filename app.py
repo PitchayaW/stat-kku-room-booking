@@ -1,11 +1,12 @@
 import uuid
-from datetime import datetime, time, timedelta
+import html
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 from urllib.parse import urlparse
 import requests
 import streamlit as st
 
-st.set_page_config(page_title='STAT KKU | Room Booking', page_icon='📅', layout='wide')
+st.set_page_config(page_title='STAT KKU | Room Booking', page_icon='🗓️', layout='wide')
 TZ = ZoneInfo('Asia/Bangkok')
 
 
@@ -39,6 +40,88 @@ def table(rows, columns):
                      hide_index=True, use_container_width=True)
     else:
         st.info('No reservations / ไม่มีรายการ')
+
+
+DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+CAL_CSS = """<style>
+.cal{display:grid;border:1px solid #d9dce1;border-radius:8px;font-size:12px;overflow-x:auto;background:#fff}
+.cal .hd{background:#f4f5f7;font-weight:600;display:flex;align-items:center;justify-content:center;border-left:1px solid #e3e5e8;text-align:center;padding:0 4px}
+.cal .tm{color:#6b7280;font-size:11px;text-align:right;padding-right:6px;border-top:1px solid #eceef1;transform:translateY(-1px)}
+.cal .ln{border-left:1px solid #eceef1;border-top:1px solid #eceef1}
+.cal .ev{margin:1px 3px;border-radius:4px;padding:2px 5px;overflow:hidden;line-height:1.25;z-index:1;color:#1f2937}
+.cal .class{background:#e5e8ee;border-left:3px solid #64748b}
+.cal .approved{background:#dcf3e4;border-left:3px solid #2f9e5a}
+.cal .pending{background:#fff2d1;border-left:3px solid #d69a00}
+.cal-legend span{display:inline-block;margin-right:14px;font-size:13px}
+.cal-legend i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+</style>"""
+
+
+def to_min(t):
+    h, m = map(int, str(t)[:5].split(':'))
+    return h * 60 + m
+
+
+def events_on(day_iso, schedule, classes, periods):
+    """Regular classes (only inside teaching periods) plus pending/approved bookings for one date."""
+    ev = []
+    if any(p['from'] <= day_iso <= p['to'] for p in periods):
+        dn = DAY_NAMES[date.fromisoformat(day_iso).weekday()]
+        ev += [dict(room=c['room'], start=c['start'], end=c['end'], kind='class', label=c['course'])
+               for c in classes if c['day'] == dn]
+    ev += [dict(room=r['room'], start=r['start'], end=r['end'], kind=r['status'].lower(),
+                label='Approved / อนุมัติแล้ว' if r['status'] == 'Approved' else 'Pending / รออนุมัติ')
+           for r in schedule if r['date'] == day_iso and r['status'] in ('Approved', 'Pending')]
+    return ev
+
+
+def render_calendar(columns, events):
+    """columns: list of header labels; events: list of (column_index, event_dict)."""
+    valid = [(i, e) for i, e in events if to_min(e['end']) > to_min(e['start'])]
+    first = min([8 * 60] + [to_min(e['start']) // 60 * 60 for _, e in valid])
+    last = max([18 * 60] + [-(-to_min(e['end']) // 60) * 60 for _, e in valid])
+    slots = (last - first) // 15
+    parts = [f'<div class="cal" style="grid-template-columns:52px repeat({len(columns)},minmax(110px,1fr));'
+             f'grid-template-rows:34px repeat({slots},14px)">',
+             '<div class="hd" style="grid-row:1;grid-column:1"></div>']
+    for c, label in enumerate(columns):
+        parts.append(f'<div class="hd" style="grid-row:1;grid-column:{c + 2}">{html.escape(label)}</div>')
+    for h in range(first, last, 60):
+        r = 2 + (h - first) // 15
+        parts.append(f'<div class="tm" style="grid-row:{r}/span 4;grid-column:1">{h // 60:02d}:00</div>')
+        for c in range(len(columns)):
+            parts.append(f'<div class="ln" style="grid-row:{r}/span 4;grid-column:{c + 2}"></div>')
+    for c in range(len(columns)):
+        col_ev = sorted([e for i, e in valid if i == c], key=lambda e: (to_min(e['start']), -to_min(e['end'])))
+        clusters, cur, cur_end = [], [], -1  # groups of events that overlap each other
+        for e in col_ev:
+            if cur and to_min(e['start']) >= cur_end:
+                clusters.append(cur); cur = []
+            cur.append(e); cur_end = max(cur_end, to_min(e['end'])) if len(cur) > 1 else to_min(e['end'])
+        if cur:
+            clusters.append(cur)
+        for group in clusters:
+            lanes = []  # end minute of the last event in each lane; overlapping events go side by side
+            for e in group:
+                k = next((j for j, end in enumerate(lanes) if end <= to_min(e['start'])), len(lanes))
+                lanes[k:k + 1] = [to_min(e['end'])]
+                e['_lane'], e['_n'] = k, None
+            for e in group:
+                e['_n'] = len(lanes)
+        for e in col_ev:
+            n = e['_n']
+            r1 = 2 + (to_min(e['start']) - first) // 15
+            r2 = max(r1 + 1, 2 + -(-(to_min(e['end']) - first) // 15))
+            tip = html.escape(f"{e['start']}-{e['end']} {e['label']}")
+            pos = f'width:calc({100 / n:.3f}% - 6px);margin-left:calc({100 * e["_lane"] / n:.3f}% + 3px);' if n > 1 else ''
+            parts.append(f'<div class="ev {e["kind"]}" title="{tip}" style="grid-row:{r1}/{r2};grid-column:{c + 2};{pos}">'
+                         f'<b>{e["start"]}-{e["end"]}</b><br>{html.escape(e["label"])}</div>')
+    parts.append('</div>')
+    st.markdown(CAL_CSS + ''.join(parts), unsafe_allow_html=True)
+    st.markdown('<div class="cal-legend"><span><i style="background:#e5e8ee;border:1px solid #64748b"></i>'
+                'Class / มีเรียน</span><span><i style="background:#dcf3e4;border:1px solid #2f9e5a"></i>'
+                'Approved / อนุมัติแล้ว</span><span><i style="background:#fff2d1;border:1px solid #d69a00"></i>'
+                'Pending / รออนุมัติ</span></div>', unsafe_allow_html=True)
 
 
 st.markdown('##### KHON KAEN UNIVERSITY · DEPARTMENT OF STATISTICS')
@@ -87,14 +170,30 @@ if is_teacher:
 page = st.radio('Navigation', pages, horizontal=True, key='page', label_visibility='collapsed')
 
 if page == pages[0]:
-    st.subheader('Room availability / ตารางการใช้ห้อง')
-    day = st.date_input('Date / วันที่', datetime.now(TZ).date())
-    room_filter = st.selectbox('Room / ห้อง', ['All rooms'] + [r['room'] for r in rooms])
-    rows = [r for r in snapshot['schedule'] if r['date']==day.isoformat() and (room_filter=='All rooms' or r['room']==room_filter)]
-    table(rows, [('room','Room'),('start','Start'),('end','End'),('status','Status')])
-    st.caption('Pending and approved requests reserve the selected time. Rejected requests release it.')
-    st.subheader('Room capacities / ความจุห้อง')
-    table(rooms, [('room','Room'),('capacity','Capacity')])
+    st.subheader('Room calendar / ปฏิทินการใช้ห้อง')
+    classes = snapshot.get('classes', [])
+    periods = snapshot.get('periods', [])
+    room_names = [r['room'] for r in rooms]
+    view = st.radio('View', ['Day: all rooms / รายวัน ทุกห้อง', 'Week: one room / รายสัปดาห์ รายห้อง'],
+                    horizontal=True, label_visibility='collapsed')
+    if view.startswith('Day'):
+        day = st.date_input('Date / วันที่', datetime.now(TZ).date())
+        ev = events_on(day.isoformat(), snapshot['schedule'], classes, periods)
+        render_calendar(room_names, [(room_names.index(e['room']), e) for e in ev if e['room'] in room_names])
+    else:
+        a, b = st.columns(2)
+        room_sel = a.selectbox('Room / ห้อง', room_names)
+        day = b.date_input('Week of / สัปดาห์ของวันที่', datetime.now(TZ).date())
+        monday = day - timedelta(days=day.weekday())
+        week = [monday + timedelta(days=k) for k in range(7)]
+        ev = [(k, e) for k, dd in enumerate(week)
+              for e in events_on(dd.isoformat(), snapshot['schedule'], classes, periods) if e['room'] == room_sel]
+        render_calendar([f"{DAY_NAMES[k]} {dd:%d/%m}" for k, dd in enumerate(week)], ev)
+    st.caption('Regular classes block the room during the semester (not in exam weeks). '
+               'Pending and approved requests reserve the time; disapproved requests release it. '
+               '/ ช่วงที่มีเรียนจองไม่ได้ ยกเว้นช่วงสอบและหลังสอบปลายภาค')
+    with st.expander('Room capacities / ความจุห้อง'):
+        table(rooms, [('room','Room'),('capacity','Capacity')])
 
 elif page == pages[1]:
     st.subheader('New reservation / ขอจองห้อง')
