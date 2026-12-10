@@ -121,11 +121,12 @@ def render_calendar(columns, events):
             parts.append(f'<div class="ev {e["kind"]}" title="{tip}" style="grid-row:{r1}/{r2};grid-column:{c + 2};{pos}">'
                          f'<b>{e["start"]}-{e["end"]}</b><br>{html.escape(e["label"])}</div>')
     parts.append('</div>')
-    st.markdown(CAL_CSS + ''.join(parts), unsafe_allow_html=True)
-    st.markdown('<div class="cal-legend"><span><i style="background:#e5e8ee;border:1px solid #64748b"></i>'
-                'Class / มีเรียน</span><span><i style="background:#dcf3e4;border:1px solid #2f9e5a"></i>'
-                'Approved / อนุมัติแล้ว</span><span><i style="background:#fff2d1;border:1px solid #d69a00"></i>'
-                'Pending / รออนุมัติ</span></div>', unsafe_allow_html=True)
+    legend = ('<div class="cal-legend" style="margin-top:8px"><span><i style="background:#e5e8ee;border:1px solid #64748b"></i>'
+              'Class / มีเรียน</span><span><i style="background:#dcf3e4;border:1px solid #2f9e5a"></i>'
+              'Approved / อนุมัติแล้ว</span><span><i style="background:#fff2d1;border:1px solid #d69a00"></i>'
+              'Pending / รออนุมัติ</span></div>')
+    # st.html renders the HTML directly (st.markdown may show it as plain text)
+    st.html(CAL_CSS + ''.join(parts) + legend)
 
 
 st.markdown('##### KHON KAEN UNIVERSITY · DEPARTMENT OF STATISTICS')
@@ -205,6 +206,20 @@ elif page == pages[1]:
     if not rooms or not advisors:
         st.warning('Room or instructor directory is empty. / ยังไม่มีข้อมูลห้องหรืออาจารย์\n\n' + CONTACT)
         st.stop()
+    if 'booked' in st.session_state:
+        b = st.session_state.booked
+        st.success(f"จองสำเร็จ รออนุมัติจากอาจารย์ / Booking submitted, waiting for approval\n\n"
+                   f"**ห้อง / Room:** {b['room']}  \n**วันที่ / Date:** {b['date']}  \n"
+                   f"**เวลา / Time:** {b['start']}-{b['end']}  \n**วัตถุประสงค์ / Purpose:** {b['purpose']}  \n"
+                   f"**อาจารย์ / Instructor:** {b['advisor']}  \n**สถานะ / Status:** {b['status']}")
+        if b['email_sent']:
+            st.info('ส่งอีเมลแจ้งอาจารย์แล้ว ติดตามสถานะได้ที่เมนู "My requests / รายการของฉัน" / The instructor has been emailed.')
+        else:
+            st.warning('บันทึกคำขอแล้ว แต่ยืนยันการส่งอีเมลถึงอาจารย์ไม่ได้ อาจารย์ยังเห็นคำขอในแอปได้ / Saved, but the email to the instructor was not confirmed.\n\n' + CONTACT)
+        if st.button('จองห้องใหม่ / Make another booking', type='primary'):
+            del st.session_state.booked
+            st.rerun()
+        st.stop()
     room_map = {r['room']:r['capacity'] for r in rooms}
     room = st.selectbox('Room / ห้อง', list(room_map), format_func=lambda r:f'{r} — {room_map[r]} seats')
     if 'request_id' not in st.session_state:
@@ -254,9 +269,10 @@ elif page == pages[1]:
                             name=name.strip(), purpose=purpose.strip(), description=description.strip(), advisor=advisor)
             if result is not None:
                 st.session_state.request_id = str(uuid.uuid4())
-                st.session_state.flash = f"Request {result['id']} recorded. Status: {result['status']}."
-                if not result.get('email_sent'):
-                    st.session_state.warning = 'Request saved, but the email to the instructor was not confirmed. The instructor can still review it in the app. / บันทึกคำขอแล้ว แต่ยืนยันการส่งอีเมลถึงอาจารย์ไม่ได้\n\n' + CONTACT
+                st.session_state.booked = dict(room=room, date=f'{day:%d/%m/%Y}', start=s_txt, end=e_txt,
+                                               purpose=purpose.strip(), advisor=advisor,
+                                               status=result.get('status', 'Pending'),
+                                               email_sent=bool(result.get('email_sent')))
                 st.rerun()
 
 elif page == pages[2]:
