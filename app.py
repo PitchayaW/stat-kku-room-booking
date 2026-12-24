@@ -41,12 +41,23 @@ def invoke(action, **data):
 def table(rows, columns):
     if rows:
         st.dataframe([{label: r.get(key, '') for key, label in columns} for r in rows],
-                     hide_index=True, use_container_width=True)
+                     hide_index=True, width='stretch')
     else:
         st.info('No reservations / ไม่มีรายการ')
 
 
 DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+STATUS_LABEL = {
+    'Pending': 'Waiting for instructor / รออาจารย์ที่ปรึกษาอนุมัติ',
+    'Advisor Approved': 'Waiting for head of dept. / รอหัวหน้าสาขาอนุมัติ',
+    'Approved': 'Approved, booking complete / อนุมัติแล้ว จองสำเร็จ',
+    'Disapproved': 'Disapproved / ไม่อนุมัติ',
+}
+WAITING = ('Pending', 'Advisor Approved')
+
+
+def labelled(rows):
+    return [{**r, 'status': STATUS_LABEL.get(r['status'], r['status'])} for r in rows]
 CAL_CSS = """<style>
 .cal{display:grid;border:1px solid #d9dce1;border-radius:8px;font-size:12px;overflow-x:auto;background:#fff}
 .cal .hd{background:#f4f5f7;font-weight:600;display:flex;align-items:center;justify-content:center;border-left:1px solid #e3e5e8;text-align:center;padding:0 4px}
@@ -73,9 +84,11 @@ def events_on(day_iso, schedule, classes, periods):
         dn = DAY_NAMES[date.fromisoformat(day_iso).weekday()]
         ev += [dict(room=c['room'], start=c['start'], end=c['end'], kind='class', label=c['course'])
                for c in classes if c['day'] == dn]
-    ev += [dict(room=r['room'], start=r['start'], end=r['end'], kind=r['status'].lower(),
-                label='Approved / อนุมัติแล้ว' if r['status'] == 'Approved' else 'Pending / รออนุมัติ')
-           for r in schedule if r['date'] == day_iso and r['status'] in ('Approved', 'Pending')]
+    ev += [dict(room=r['room'], start=r['start'], end=r['end'],
+                kind='approved' if r['status'] == 'Approved' else 'pending',
+                label={'Approved': 'Approved / อนุมัติแล้ว', 'Advisor Approved': 'Waiting for head / รอหัวหน้าสาขา'}
+                .get(r['status'], 'Pending / รออนุมัติ'))
+           for r in schedule if r['date'] == day_iso and r['status'] in ('Approved',) + WAITING]
     return ev
 
 
@@ -157,8 +170,11 @@ advisors = snapshot['advisors']
 my = snapshot['mine']
 assigned = snapshot['assigned']
 is_teacher = snapshot['is_teacher']
+is_head = snapshot.get('is_head', False)
+head_queue = snapshot.get('head_queue', [])
 with st.sidebar:
-    st.caption('Instructor / อาจารย์' if is_teacher else 'Requester / ผู้ขอใช้ห้อง')
+    st.caption(' · '.join(([ 'Head of department / หัวหน้าสาขา'] if is_head else [])
+                          + (['Instructor / อาจารย์'] if is_teacher else [])) or 'Requester / ผู้ขอใช้ห้อง')
 if 'flash' in st.session_state:
     st.success(st.session_state.pop('flash'))
 if 'warning' in st.session_state:
@@ -166,13 +182,18 @@ if 'warning' in st.session_state:
 
 c1,c2,c3 = st.columns(3)
 c1.metric('Rooms / ห้อง', len(rooms))
-c2.metric('My pending / รออนุมัติ', sum(r['status']=='Pending' for r in my))
+c2.metric('My pending / รออนุมัติ', sum(r['status'] in WAITING for r in my))
 c3.metric('My approved / อนุมัติแล้ว', sum(r['status']=='Approved' for r in my))
 pages = ['Room schedule / ตารางห้อง','New booking / จองห้อง','My requests / รายการของฉัน']
+P_TEACH, P_HEAD = 'Instructor approvals / อาจารย์อนุมัติ', 'Head approvals / หัวหน้าสาขาอนุมัติ'
 if is_teacher:
-    pages.append('Instructor approvals / อนุมัติคำขอ')
+    pages.append(P_TEACH)
     if 'review' in st.query_params and 'page' not in st.session_state:
-        st.session_state.page = pages[-1]
+        st.session_state.page = P_TEACH
+if is_head:
+    pages.append(P_HEAD)
+    if 'head_review' in st.query_params and 'page' not in st.session_state:
+        st.session_state.page = P_HEAD
 page = st.radio('Navigation', pages, horizontal=True, key='page', label_visibility='collapsed')
 
 if page == pages[0]:
@@ -196,7 +217,7 @@ if page == pages[0]:
               for e in events_on(dd.isoformat(), snapshot['schedule'], classes, periods) if e['room'] == room_sel]
         render_calendar([f"{DAY_NAMES[k]} {dd:%d/%m}" for k, dd in enumerate(week)], ev)
     st.caption('Regular classes block the room during the semester (not in exam weeks). '
-               'Pending and approved requests reserve the time; disapproved requests release it. '
+               'Requests waiting for approval and approved requests reserve the time; disapproved requests release it. '
                '/ ช่วงที่มีเรียนจองไม่ได้ ยกเว้นช่วงสอบและหลังสอบปลายภาค')
     with st.expander('Room capacities / ความจุห้อง'):
         table(rooms, [('room','Room'),('capacity','Capacity')])
@@ -208,10 +229,12 @@ elif page == pages[1]:
         st.stop()
     if 'booked' in st.session_state:
         b = st.session_state.booked
-        st.success(f"จองสำเร็จ รออนุมัติจากอาจารย์ / Booking submitted, waiting for approval\n\n"
+        st.success(f"ส่งคำขอจองสำเร็จ / Booking request submitted\n\n"
+                   f"ขั้นตอน: อาจารย์ที่ปรึกษาอนุมัติ → หัวหน้าสาขาอนุมัติ → การจองเสร็จสมบูรณ์ (แจ้งทางอีเมล)  \n"
+                   f"Steps: instructor approves → head of department approves → booking complete (you will be emailed)\n\n"
                    f"**ห้อง / Room:** {b['room']}  \n**วันที่ / Date:** {b['date']}  \n"
                    f"**เวลา / Time:** {b['start']}-{b['end']}  \n**วัตถุประสงค์ / Purpose:** {b['purpose']}  \n"
-                   f"**อาจารย์ / Instructor:** {b['advisor']}  \n**สถานะ / Status:** {b['status']}")
+                   f"**อาจารย์ / Instructor:** {b['advisor']}  \n**สถานะ / Status:** {STATUS_LABEL.get(b['status'], b['status'])}")
         if b['email_sent']:
             st.info('ส่งอีเมลแจ้งอาจารย์แล้ว ติดตามสถานะได้ที่เมนู "My requests / รายการของฉัน" / The instructor has been emailed.')
         else:
@@ -277,17 +300,22 @@ elif page == pages[1]:
 
 elif page == pages[2]:
     st.subheader('My requests / รายการของฉัน')
-    table(my, [('date','Date'),('room','Room'),('start','Start'),('end','End'),('purpose','Purpose'),('advisor','Advisor'),('status','Status'),('notes','Notes'),('notification','Advisor email')])
+    st.caption('ขั้นตอน: อาจารย์ที่ปรึกษาอนุมัติ → หัวหน้าสาขาอนุมัติ → จองสำเร็จ / Steps: instructor → head of department → complete')
+    table(labelled(my), [('date','Date'),('room','Room'),('start','Start'),('end','End'),('purpose','Purpose'),('advisor','Advisor'),('status','Status'),('notes','Instructor notes'),('head_notes','Head notes')])
     for r in my:
-        if r['status']=='Pending' and r.get('id') and r.get('notification')!='Sent':
-            if st.button(f"Retry advisor email: {r['room']} {r['date']} {r['start']}", key='retry'+r['id']):
+        stuck = (r['status']=='Pending' and r.get('notification')!='Sent') or \
+                (r['status']=='Advisor Approved' and r.get('head_notification')!='Sent')
+        if r.get('id') and stuck:
+            who = 'instructor / อาจารย์' if r['status']=='Pending' else 'head of department / หัวหน้าสาขา'
+            if st.button(f"Resend email to {who}: {r['room']} {r['date']} {r['start']}", key='retry'+r['id']):
                 result=invoke('retry_email', id=r['id'])
                 if result is not None:
                     st.session_state.flash = 'Notification sent.' if result['email_sent'] else 'Notification not confirmed. / ยืนยันการส่งอีเมลไม่ได้ ' + CONTACT
                     st.rerun()
 
-elif is_teacher and page == pages[-1]:
-    st.subheader('Instructor approvals / การอนุมัติ')
+elif is_teacher and page == P_TEACH:
+    st.subheader('Instructor approvals / อาจารย์ที่ปรึกษาอนุมัติ')
+    st.caption('เมื่ออาจารย์อนุมัติ คำขอจะถูกส่งต่อให้หัวหน้าสาขาอนุมัติขั้นสุดท้าย / After you approve, the request goes to the head of department for final approval.')
     st.caption('Only requests assigned to your verified Google email are visible here.')
     focus = st.query_params.get('review','')
     pending = sorted([r for r in assigned if r['status']=='Pending'], key=lambda r:r['id']!=focus)
@@ -310,10 +338,45 @@ elif is_teacher and page == pages[-1]:
             if approve or reject:
                 result=invoke('decide', id=r['id'], decision='Approved' if approve else 'Disapproved', notes=notes)
                 if result is not None:
-                    st.session_state.flash=f"Decision saved: {result['status']}"
+                    st.session_state.flash=('อนุมัติแล้ว ส่งต่อให้หัวหน้าสาขา / Approved and forwarded to the head of department.'
+                                            if result['status']=='Advisor Approved' else 'บันทึกผลแล้ว: ไม่อนุมัติ / Saved: disapproved.')
                     if not result.get('email_sent'):
-                        st.session_state.warning='Decision saved, but requester email was not confirmed.'
+                        st.session_state.warning=('Decision saved, but the email was not confirmed. / บันทึกแล้ว แต่ยืนยันการส่งอีเมลไม่ได้\n\n' + CONTACT)
                     st.query_params.clear()
                     st.rerun()
     st.subheader('Decision history / ประวัติ')
-    table([r for r in assigned if r['status']!='Pending'], [('date','Date'),('room','Room'),('start','Start'),('end','End'),('name','Requester'),('status','Status'),('notes','Notes')])
+    table(labelled([r for r in assigned if r['status']!='Pending']), [('date','Date'),('room','Room'),('start','Start'),('end','End'),('name','Requester'),('status','Status'),('notes','Notes')])
+
+elif is_head and page == P_HEAD:
+    st.subheader('Head of department approvals / หัวหน้าสาขาอนุมัติ')
+    st.caption('คำขอที่ผ่านการอนุมัติจากอาจารย์ที่ปรึกษาแล้ว การอนุมัติของหัวหน้าสาขาทำให้การจองเสร็จสมบูรณ์ และระบบจะแจ้งผู้จองทางอีเมล / '
+               'Requests already approved by the instructor. Your approval completes the booking and emails the requester.')
+    focus = st.query_params.get('head_review','')
+    waiting = sorted([r for r in head_queue if r['status']=='Advisor Approved'], key=lambda r:r['id']!=focus)
+    if not waiting:
+        st.info('No requests waiting / ไม่มีคำขอรออนุมัติ')
+    for r in waiting:
+        with st.expander(f"{r['room']} · {r['date']} · {r['start']}–{r['end']} · {r['name']}", expanded=r['id']==focus or len(waiting)==1):
+            st.write('Requester / ผู้จอง:', r['name'], r['email'])
+            st.write('Participants / จำนวนคน:', r['participants'])
+            st.write('Purpose / วัตถุประสงค์:', r['purpose'])
+            st.write('Description / รายละเอียด:', r['description'])
+            st.write('Instructor / อาจารย์ที่ปรึกษา:', r['advisor'], '(approved / อนุมัติแล้ว)')
+            if r.get('notes'):
+                st.write('Instructor notes / หมายเหตุอาจารย์:', r['notes'])
+            with st.form('head_'+r['id']):
+                notes = st.text_area('Decision notes / หมายเหตุ', max_chars=1000)
+                a,b=st.columns(2)
+                approve=a.form_submit_button('Approve / อนุมัติ', type='primary')
+                reject=b.form_submit_button('Disapprove / ไม่อนุมัติ')
+            if approve or reject:
+                result=invoke('head_decide', id=r['id'], decision='Approved' if approve else 'Disapproved', notes=notes)
+                if result is not None:
+                    st.session_state.flash=('อนุมัติแล้ว การจองเสร็จสมบูรณ์ / Approved: booking complete.'
+                                            if result['status']=='Approved' else 'บันทึกผลแล้ว: ไม่อนุมัติ / Saved: disapproved.')
+                    if not result.get('email_sent'):
+                        st.session_state.warning=('Decision saved, but the email to the requester was not confirmed. / บันทึกแล้ว แต่ยืนยันการส่งอีเมลถึงผู้จองไม่ได้\n\n' + CONTACT)
+                    st.query_params.clear()
+                    st.rerun()
+    st.subheader('Decision history / ประวัติ')
+    table(labelled([r for r in head_queue if r['status']!='Advisor Approved']), [('date','Date'),('room','Room'),('start','Start'),('end','End'),('name','Requester'),('advisor','Instructor'),('status','Status'),('head_notes','Notes')])
