@@ -241,6 +241,7 @@ elif page == pages[1]:
             st.warning('บันทึกคำขอแล้ว แต่ยืนยันการส่งอีเมลถึงอาจารย์ไม่ได้ อาจารย์ยังเห็นคำขอในแอปได้ / Saved, but the email to the instructor was not confirmed.\n\n' + CONTACT)
         if st.button('จองห้องใหม่ / Make another booking', type='primary'):
             del st.session_state.booked
+            st.session_state.pop('default_slot', None)
             st.rerun()
         st.stop()
     room_map = {r['room']:r['capacity'] for r in rooms}
@@ -249,9 +250,22 @@ elif page == pages[1]:
         st.session_state.request_id = str(uuid.uuid4())
     # Date and time sit outside the form so the page re-checks availability as soon as they change.
     a, b, c = st.columns(3)
-    day = a.date_input('Date / วันที่ *', datetime.now(TZ).date(), min_value=datetime.now(TZ).date())
-    start = b.time_input('Start / เริ่ม *', time(9), step=900)
-    end = c.time_input('End / สิ้นสุด *', time(10), step=900)
+    # Default: start 1 hour from now (rounded up to the next 15 minutes), lasting 1 hour.
+    # If that would run past midnight, default to tomorrow 09:00-10:00.
+    # Computed once per form, so the user's choice is not reset as the clock moves.
+    now = datetime.now(TZ)
+    if 'default_slot' not in st.session_state:
+        t0 = now.replace(second=0, microsecond=0) + timedelta(hours=1)
+        t0 += timedelta(minutes=-t0.minute % 15)
+        t1 = t0 + timedelta(hours=1)
+        if t1.date() != now.date() or t1.time() == time(0):
+            t0 = datetime.combine(now.date() + timedelta(days=1), time(9), TZ)
+            t1 = t0 + timedelta(hours=1)
+        st.session_state.default_slot = (t0, t1)
+    t0, t1 = st.session_state.default_slot
+    day = a.date_input('Date / วันที่ *', t0.date(), min_value=now.date())
+    start = b.time_input('Start / เริ่ม *', t0.time(), step=900)
+    end = c.time_input('End / สิ้นสุด *', t1.time(), step=900)
     s_txt, e_txt = start.strftime('%H:%M'), end.strftime('%H:%M')
     busy = sorted([e for e in events_on(day.isoformat(), snapshot['schedule'], snapshot.get('classes', []),
                                         snapshot.get('periods', [])) if e['room'] == room],
