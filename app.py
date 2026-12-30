@@ -59,8 +59,8 @@ WAITING = ('Pending', 'Advisor Approved')
 def labelled(rows):
     return [{**r, 'status': STATUS_LABEL.get(r['status'], r['status'])} for r in rows]
 CAL_CSS = """<style>
-.cal{display:grid;border:1px solid #d9dce1;border-radius:8px;font-size:12px;overflow-x:auto;background:#fff}
-.cal .hd{background:#f4f5f7;font-weight:600;display:flex;align-items:center;justify-content:center;border-left:1px solid #e3e5e8;text-align:center;padding:0 4px}
+.cal{display:grid;border:1px solid #d9dce1;border-radius:8px;font-size:12px;overflow-x:auto;background:#fff;color:#1f2937;color-scheme:light}
+.cal .hd{background:#f4f5f7;color:#111827;font-weight:600;display:flex;align-items:center;justify-content:center;border-left:1px solid #e3e5e8;text-align:center;padding:0 4px}
 .cal .tm{color:#6b7280;font-size:11px;text-align:right;padding-right:6px;border-top:1px solid #eceef1;transform:translateY(-1px)}
 .cal .ln{border-left:1px solid #eceef1;border-top:1px solid #eceef1}
 .cal .ev{margin:1px 3px;border-radius:4px;padding:2px 5px;overflow:hidden;line-height:1.25;z-index:1;color:#1f2937}
